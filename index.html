@@ -11,7 +11,7 @@ form{display:flex;gap:8px}
 input,button{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--mut);background:var(--card);color:var(--fg)}
 input{flex:1;min-width:0}
 .card{background:var(--card);border-radius:14px;padding:14px;margin-top:12px}
-.row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.row{flex-wrap:wrap;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .big{font-size:2rem;font-weight:700}
 .mut{color:var(--mut);font-size:.85rem}
 #villes button{margin:8px 8px 0 0}
@@ -28,7 +28,7 @@ a{color:var(--acc)}
 <p class="mut">Données : <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> et Environnement et Changement climatique Canada</p>
 <script>
 const MODELES={gem_seamless:"Canada (GEM)",gfs_seamless:"États-Unis (GFS)",ecmwf_ifs025:"Europe (ECMWF)",icon_seamless:"Allemagne (ICON)",meteofrance_seamless:"France",ukmo_seamless:"Royaume-Uni"};
-const VARS=["temperature_2m_max","temperature_2m_min","precipitation_sum","wind_speed_10m_max"];
+const VARS=["temperature_2m_max","temperature_2m_min","rain_sum","snowfall_sum","wind_speed_10m_max","showers_sum","precipitation_sum"];
 const $=id=>document.getElementById(id);
 const el=(tag,texte,cls)=>{const e=document.createElement(tag);if(texte!==undefined)e.textContent=texte;if(cls)e.className=cls;return e};
 const moy=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
@@ -57,7 +57,7 @@ function tempsEC(off,date){
     }
     return null;
   };
-  return [lire(jour(0),"high"),lire(jour(-1),"low"),null,null];
+  return [lire(jour(0),"high"),lire(jour(-1),"low"),null,null,null];
 }
 
 async function chercher(nom){
@@ -89,23 +89,25 @@ async function charger(v){
 
 function afficher(daily,off){
   $("jours").replaceChildren(...daily.time.map((date,i)=>{
-    const lignes=Object.entries(MODELES).map(([id,nom])=>({nom,v:VARS.map(k=>daily[k+"_"+id]?.[i]??null)}));
+    const lignes=Object.entries(MODELES).map(([id,nom])=>({nom,v:null,brut:VARS.map(k=>daily[k+"_"+id]?.[i]??null)}));
+    for(const l of lignes){const [a,b,pl,ne,ve,av]=l.brut;l.v=[a,b,pl==null?null:pl+(av??0),ne,ve]}
     const ec=tempsEC(off,date);
     if(ec.some(x=>x!=null))lignes.unshift({nom:"Environnement Canada (officiel)",v:ec});
     const col=n=>lignes.map(l=>l.v[n]).filter(x=>x!=null);
-    const [max,min,pluie,vent]=[0,1,2,3].map(col);
+    const [max,min,pluie,neige,vent]=[0,1,2,3,4].map(col);
+    const total=lignes.map(l=>l.brut?.[5]).filter(x=>x!=null);
     const c=el("section",undefined,"card");
     c.append(el("strong",new Date(date+"T12:00").toLocaleDateString("fr-CA",{weekday:"long",day:"numeric",month:"long"})));
     const r=el("div",undefined,"row");
-    r.append(el("span",fmt(moy(max))+"° / "+fmt(moy(min))+"°","big"),el("span","Précip. "+fmt(moy(pluie),1)+" mm · Vent "+fmt(moy(vent))+" km/h","mut"));
+    r.append(el("span",fmt(moy(max))+"° / "+fmt(moy(min))+"°","big"),el("span","Pluie "+fmt(moy(pluie),1)+" mm · Neige "+fmt(moy(neige),1)+" cm · Vent "+fmt(moy(vent))+" km/h","mut"));
     c.append(r);
     const ecart=max.length>1?Math.max(...max)-Math.min(...max):null;
     const accord=ecart==null?"Une seule source ou aucune":ecart<=2?"🟢 Modèles d’accord":ecart<=5?"🟡 Accord moyen":"🔴 Modèles en désaccord";
-    c.append(el("div",`${accord}${ecart==null?"":" (écart "+fmt(ecart,1)+"°)"} · ${pluie.filter(x=>x>=0.2).length}/${pluie.length} prévoient des précipitations`,"mut"));
+    c.append(el("div",`${accord}${ecart==null?"":" (écart "+fmt(ecart,1)+"°)"} · ${total.filter(x=>x>=0.2).length}/${total.length} prévoient des précipitations`,"mut"));
     const det=el("details"),t=el("table");
     det.append(el("summary",`Détail (${max.length} sources)`),t);
-    for(const [j,l] of [{nom:"Modèle",v:["Max","Min","mm","km/h"]},...lignes].entries()){
-      const tr=el("tr");tr.append(el(j?"td":"th",l.nom),...l.v.map((x,n)=>el(j?"td":"th",j?fmt(x,n==2?1:0):x)));t.append(tr);
+    for(const [j,l] of [{nom:"Modèle",v:["Max","Min","Pluie mm","Neige cm","km/h"]},...lignes].entries()){
+      const tr=el("tr");tr.append(el(j?"td":"th",l.nom),...l.v.map((x,n)=>el(j?"td":"th",j?fmt(x,n==2||n==3?1:0):x)));t.append(tr);
     }
     c.append(det);return c;
   }));
