@@ -32,7 +32,7 @@ const VARS=["temperature_2m_max","temperature_2m_min","precipitation_sum","wind_
 const $=id=>document.getElementById(id);
 const el=(tag,texte,cls)=>{const e=document.createElement(tag);if(texte!==undefined)e.textContent=texte;if(cls)e.className=cls;return e};
 const moy=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
-const fmt=(x,d=0)=>x==null?"–":x.toLocaleString("fr-CA",{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmt=(x,d=0)=>x==null?"–":x.toLocaleString("fr-CA",{signDisplay:"negative",minimumFractionDigits:d,maximumFractionDigits:d});
 
 async function json(url){const r=await fetch(url);if(!r.ok)throw new Error("Erreur "+r.status);return r.json()}
 
@@ -50,7 +50,7 @@ function tempsEC(off,date){
   const jour=decal=>{const d=new Date(date+"T12:00");d.setDate(d.getDate()+decal);return d.toLocaleDateString("en-CA",{weekday:"long"}).toLowerCase()};
   const lire=(nomJour,classe)=>{
     for(const p of off?.prev||[]){
-      if(p.period?.value?.en?.toLowerCase()!==nomJour)continue;
+      if(p.period?.value?.en?.toLowerCase().replace(/ night$/,"")!==nomJour)continue;
       const t=p.temperatures?.temperature?.find(t=>t.class?.en===classe);
       const x=Number(t?.value?.en??NaN);
       if(Number.isFinite(x))return x;
