@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="fr-CA"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Météo moyenne</title>
+<style>
+:root{--bg:#f2f5f9;--card:#fff;--fg:#14202e;--mut:#5b6b7d;--acc:#1666c5}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1620;--card:#1a2431;--fg:#eef3f8;--mut:#9fb0c2;--acc:#6db1ff}}
+body{margin:0;padding:16px;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:560px;margin-inline:auto}
+h1{font-size:1.4rem;margin:0 0 12px}
+form{display:flex;gap:8px}
+input,button{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--mut);background:var(--card);color:var(--fg)}
+input{flex:1;min-width:0}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-top:12px}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.big{font-size:2rem;font-weight:700}
+.mut{color:var(--mut);font-size:.85rem}
+#villes button{margin:8px 8px 0 0}
+summary{color:var(--acc);cursor:pointer;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:.85rem}
+td,th{text-align:right;padding:4px}td:first-child,th:first-child{text-align:left}
+a{color:var(--acc)}
+</style></head><body>
+<h1>Météo moyenne</h1>
+<form id="f"><input id="q" placeholder="Ville au Canada" value="Montréal" aria-label="Ville"><button>Chercher</button></form>
+<div id="villes"></div>
+<p id="etat" class="mut" role="status"></p>
+<main id="jours"></main>
+<p class="mut">Données : <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> et Environnement et Changement climatique Canada</p>
+<script>
+const MODELES={gem_seamless:"Canada (GEM)",gfs_seamless:"États-Unis (GFS)",ecmwf_ifs025:"Europe (ECMWF)",icon_seamless:"Allemagne (ICON)",meteofrance_seamless:"France",ukmo_seamless:"Royaume-Uni"};
+const VARS=["temperature_2m_max","temperature_2m_min","precipitation_sum","wind_speed_10m_max"];
+const $=id=>document.getElementById(id);
+const el=(tag,texte,cls)=>{const e=document.createElement(tag);if(texte!==undefined)e.textContent=texte;if(cls)e.className=cls;return e};
+const moy=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
+const fmt=(x,d=0)=>x==null?"–":x.toLocaleString("fr-CA",{minimumFractionDigits:d,maximumFractionDigits:d});
+
+async function json(url){const r=await fetch(url);if(!r.ok)throw new Error("Erreur "+r.status);return r.json()}
+
+// Prévision officielle d'Environnement Canada pour la ville la plus proche
+async function officielle(v){
+  const b=[v.longitude-.6,v.latitude-.4,v.longitude+.6,v.latitude+.4];
+  const d=await json("https://api.weather.gc.ca/collections/citypageweather-realtime/items?f=json&limit=100&bbox="+b);
+  const dist=x=>Math.hypot(x.geometry.coordinates[1]-v.latitude,(x.geometry.coordinates[0]-v.longitude)*Math.cos(v.latitude*Math.PI/180));
+  const s=d.features.filter(x=>x.geometry).sort((a,c)=>dist(a)-dist(c))[0];
+  if(!s)throw new Error("aucune station proche");
+  return {nom:s.properties.name?.fr,prev:s.properties.forecastGroup?.forecasts||[]};
+}
+// La basse d'une nuit est attribuée au lendemain matin
+function tempsEC(off,date){
+  const jour=decal=>{const d=new Date(date+"T12:00");d.setDate(d.getDate()+decal);return d.toLocaleDateString("en-CA",{weekday:"long"}).toLowerCase()};
+  const lire=(nomJour,classe)=>{
+    for(const p of off?.prev||[]){
+      if(p.period?.value?.en?.toLowerCase()!==nomJour)continue;
+      const t=p.temperatures?.temperature?.find(t=>t.class?.en===classe);
+      const x=Number(t?.value?.en??NaN);
+      if(Number.isFinite(x))return x;
+    }
+    return null;
+  };
+  return [lire(jour(0),"high"),lire(jour(-1),"low"),null,null];
+}
+
+async function chercher(nom){
+  $("villes").replaceChildren();$("jours").replaceChildren();$("etat").textContent="Recherche…";
+  try{
+    const d=await json("https://geocoding-api.open-meteo.com/v1/search?count=5&language=fr&countryCode=CA&name="+encodeURIComponent(nom));
+    if(!d.results){$("etat").textContent="Ville introuvable.";return}
+    if(d.results.length>1)for(const v of d.results){const b=el("button",v.name+", "+(v.admin1||""));b.onclick=()=>charger(v);$("villes").append(b)}
+    await charger(d.results[0]);
+  }catch(e){$("etat").textContent="Impossible de joindre le service météo. Vérifie ta connexion et ouvre le fichier dans un navigateur. ("+e.message+")"}
+}
+
+let demande=0;
+async function charger(v){
+  const moi=++demande;
+  $("etat").textContent="Chargement…";$("jours").replaceChildren();
+  try{
+    const pOff=officielle(v).catch(e=>({erreur:e.message,prev:[]}));
+    const d=await json(`https://api.open-meteo.com/v1/forecast?latitude=${v.latitude}&longitude=${v.longitude}&daily=${VARS}&models=${Object.keys(MODELES)}&timezone=auto&forecast_days=7`);
+    if(moi!==demande)return;
+    afficher(d.daily);
+    $("etat").textContent=v.name+", "+(v.admin1||"")+" · ajout d’Environnement Canada…";
+    const off=await pOff;
+    if(moi!==demande)return;
+    afficher(d.daily,off);
+    $("etat").textContent=v.name+", "+(v.admin1||"")+(off.erreur||!off.prev.length?" · Environnement Canada non disponible":" · Environnement Canada : "+off.nom);
+  }catch(e){if(moi===demande)$("etat").textContent="Erreur de chargement : "+e.message}
+}
+
+function afficher(daily,off){
+  $("jours").replaceChildren(...daily.time.map((date,i)=>{
+    const lignes=Object.entries(MODELES).map(([id,nom])=>({nom,v:VARS.map(k=>daily[k+"_"+id]?.[i]??null)}));
+    const ec=tempsEC(off,date);
+    if(ec.some(x=>x!=null))lignes.unshift({nom:"Environnement Canada (officiel)",v:ec});
+    const col=n=>lignes.map(l=>l.v[n]).filter(x=>x!=null);
+    const [max,min,pluie,vent]=[0,1,2,3].map(col);
+    const c=el("section",undefined,"card");
+    c.append(el("strong",new Date(date+"T12:00").toLocaleDateString("fr-CA",{weekday:"long",day:"numeric",month:"long"})));
+    const r=el("div",undefined,"row");
+    r.append(el("span",fmt(moy(max))+"° / "+fmt(moy(min))+"°","big"),el("span","Précip. "+fmt(moy(pluie),1)+" mm · Vent "+fmt(moy(vent))+" km/h","mut"));
+    c.append(r);
+    const ecart=max.length>1?Math.max(...max)-Math.min(...max):null;
+    const accord=ecart==null?"Une seule source ou aucune":ecart<=2?"🟢 Modèles d’accord":ecart<=5?"🟡 Accord moyen":"🔴 Modèles en désaccord";
+    c.append(el("div",`${accord}${ecart==null?"":" (écart "+fmt(ecart,1)+"°)"} · ${pluie.filter(x=>x>=0.2).length}/${pluie.length} prévoient des précipitations`,"mut"));
+    const det=el("details"),t=el("table");
+    det.append(el("summary",`Détail (${max.length} sources)`),t);
+    for(const [j,l] of [{nom:"Modèle",v:["Max","Min","mm","km/h"]},...lignes].entries()){
+      const tr=el("tr");tr.append(el(j?"td":"th",l.nom),...l.v.map((x,n)=>el(j?"td":"th",j?fmt(x,n==2?1:0):x)));t.append(tr);
+    }
+    c.append(det);return c;
+  }));
+}
+$("f").onsubmit=e=>{e.preventDefault();chercher($("q").value.trim())};
+chercher("Montréal");
+</script></body></html>
