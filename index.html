@@ -27,11 +27,15 @@ a{color:var(--acc)}
 .onglets{display:flex;gap:8px;margin:8px 0}
 .onglets button{flex:1}
 .onglets [aria-selected=true]{background:linear-gradient(#ffe45c,#ff9d00);border-color:#ffd21f;color:#0a1020;font-weight:700;box-shadow:0 0 14px #ffae0088}
-.h{display:grid;grid-template-columns:3.6em 3.2em 1fr 1fr 1fr;gap:4px;align-items:center;text-align:right;font-size:.9rem}
-.h>:first-child{text-align:left}
+.h{display:grid;grid-template-columns:3.2em 1fr 6.2em;gap:6px;align-items:center}
+.jour{font-size:1rem;font-style:italic;text-transform:uppercase;color:var(--acc);margin:14px 0 6px}
+.centre{display:flex;flex-direction:column;align-items:center}
+.haut{display:flex;align-items:center;gap:8px}
+.icone{font-size:1.8rem}
+.droite{display:flex;flex-direction:column;align-items:flex-end;white-space:nowrap}
 #heures summary.h{color:var(--fg);list-style:none;margin:0;padding:10px 8px;border-bottom:1px solid #1d4a9a}
 #heures summary::-webkit-details-marker{display:none}
-#heures summary b{font-size:1.2rem}
+#heures summary b{font-size:2.1rem}
 #heures table{margin-bottom:8px}
 body{background:transparent}
 input,button{border-color:#2f7fe0}
@@ -84,7 +88,7 @@ function tempsEC(off,date){
   return [lire(jour(0),"high"),lire(jour(-1),"low"),null,null,null];
 }
 
-const VARS_H=["temperature_2m","rain","snowfall","wind_speed_10m","showers"];
+const VARS_H=["temperature_2m","rain","snowfall","wind_speed_10m","showers","apparent_temperature","cloud_cover"];
 // Valeurs d'Environnement Canada pour une heure donnée (secondes Unix)
 function heureEC(off,t){
   const h=(off?.horaire||[]).find(h=>Date.parse(h.timestamp)===t*1000);
@@ -92,26 +96,43 @@ function heureEC(off,t){
   return [n(h?.temperature),null,null,n(h?.wind?.speed)];
 }
 function afficherHeures(d,off){
-  const entete=el("div",undefined,"h mut");
-  entete.style.padding="0 8px";
-  entete.append(...["Heure","Temp.","Pluie mm","Neige cm","Vent km/h"].map(x=>el("span",x)));
   const ouverts=new Set([...$("heures").querySelectorAll("details[open]")].map(x=>x.dataset.t));
-  $("heures").replaceChildren(entete,...d.hourly.time.map(t=>t).map((t,i)=>{
+  const blocs=[];let jourPrec="";
+  d.hourly.time.forEach((t,i)=>{
     const lignes=Object.entries(MODELES).map(([id,nom])=>{
-      const [te,pl,ne,ve,av]=VARS_H.map(k=>d.hourly[k+"_"+id]?.[i]??null);
-      return {nom,v:[te,pl==null?null:pl+(av??0),ne,ve]};
+      const [te,pl,ne,ve,av,res,nua]=VARS_H.map(k=>d.hourly[k+"_"+id]?.[i]??null);
+      return {nom,v:[te,pl==null?null:pl+(av??0),ne,ve],res,nua};
     });
+    const res=moy(lignes.map(l=>l.res).filter(x=>x!=null));
+    const nua=moy(lignes.map(l=>l.nua).filter(x=>x!=null));
     const ec=heureEC(off,t);
     if(ec.some(x=>x!=null))lignes.unshift({nom:"Environnement Canada (officiel)",v:ec});
     const m=[0,1,2,3].map(n=>moy(lignes.map(l=>l.v[n]).filter(x=>x!=null)));
+    const [,pluie,neige]=m;
+    const k=d.proba?.time.indexOf(t)??-1;
+    const prob=d.proba?.precipitation_probability[k]??null;
+    const nuit=d.proba?.is_day[k]===0;
+    const date=new Date(t*1000);
+    const jour=date.toLocaleDateString("fr-CA",{weekday:"long",day:"numeric",month:"long",timeZone:d.timezone});
+    if(jour!==jourPrec){blocs.push(el("h2",jour,"jour"));jourPrec=jour}
+
+    const icone=neige>=0.05?(pluie>=0.05?"🌨️":"❄️"):pluie>=0.05?"🌧️":nua>=70?"☁️":nua>=30?(nuit?"☁️":"⛅"):nuit?"🌙":"☀️";
     const det=el("details"),som=el("summary",undefined,"h"),tab=el("table");
     det.dataset.t=t;det.open=ouverts.has(String(t));
-    som.append(el("span",new Date(t*1000).toLocaleTimeString("fr-CA",{hour:"2-digit",timeZone:d.timezone})),el("b",fmt(m[0])+"°"),el("span",fmt(m[1],1)),el("span",fmt(m[2],1)),el("span",fmt(m[3])));
-    for(const [j,l] of [{nom:"Source",v:["Temp.","Pluie mm","Neige cm","km/h"]},...lignes].entries()){
+    const centre=el("span",undefined,"centre"),haut=el("span",undefined,"haut");
+    haut.append(el("span",icone,"icone"),el("b",fmt(m[0])+"°"));
+    centre.append(haut,el("span","T. ressentie "+fmt(res)+"°","mut"));
+    const droite=el("span",undefined,"droite");
+    if(prob!=null&&Math.round(prob)>0)droite.append(el("span","☔ "+fmt(prob)+" %"));
+    if(pluie>=0.05)droite.append(el("span","💧 "+fmt(pluie,1)+" mm"));
+    if(neige>=0.05)droite.append(el("span","❄️ "+fmt(neige,1)+" cm"));
+    som.append(el("span",date.toLocaleTimeString("fr-CA",{hour:"2-digit",timeZone:d.timezone})),centre,droite);
+    for(const [j,l] of [{nom:"Source",v:["Temp.","Pluie mm","Neige cm","Vent km/h"]},...lignes].entries()){
       const tr=el("tr");tr.append(el(j?"td":"th",l.nom),...l.v.map((x,n)=>el(j?"td":"th",j?fmt(x,n==1||n==2?1:0):x)));tab.append(tr);
     }
-    det.append(som,tab);return det;
-  }));
+    det.append(som,tab);blocs.push(det);
+  });
+  $("heures").replaceChildren(...blocs);
 }
 for(const nom of ["heures","jours"])$("t-"+nom).onclick=()=>{
   for(const n of ["heures","jours"]){$(n).hidden=n!==nom;$("t-"+n).setAttribute("aria-selected",n===nom)}
@@ -135,6 +156,8 @@ async function charger(v){
     const pOff=officielle(v).catch(e=>({erreur:e.message,prev:[]}));
     const base=`https://api.open-meteo.com/v1/forecast?latitude=${v.latitude}&longitude=${v.longitude}&models=${Object.keys(MODELES)}&timezone=auto`;
     const [d,h]=await Promise.all([json(base+`&daily=${VARS}&forecast_days=7`),json(base+`&hourly=${VARS_H}&forecast_hours=24&timeformat=unixtime`)]);
+    const pr=await json(`https://api.open-meteo.com/v1/forecast?latitude=${v.latitude}&longitude=${v.longitude}&hourly=precipitation_probability,is_day&forecast_hours=24&timeformat=unixtime&timezone=auto`).catch(()=>null);
+    h.proba=pr?.hourly;
     if(moi!==demande)return;
     afficher(d.daily);afficherHeures(h);
     $("etat").textContent=[v.name,v.admin1].filter(Boolean).join(", ")+" · ajout d’Environnement Canada…";
