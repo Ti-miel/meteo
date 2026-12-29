@@ -22,6 +22,16 @@ summary{color:var(--acc);cursor:pointer;margin-top:8px}
 table{width:100%;border-collapse:collapse;font-size:.85rem}
 td,th{text-align:right;padding:4px}td:first-child,th:first-child{text-align:left}
 a{color:var(--acc)}
+[hidden]{display:none}
+.onglets{display:flex;gap:8px;margin:8px 0}
+.onglets button{flex:1}
+.onglets [aria-selected=true]{background:#fff;color:#000;font-weight:700}
+.h{display:grid;grid-template-columns:3.6em 3.2em 1fr 1fr 1fr;gap:4px;align-items:center;text-align:right;font-size:.9rem}
+.h>:first-child{text-align:left}
+#heures summary.h{color:var(--fg);list-style:none;margin:0;padding:10px 8px;border-bottom:1px solid #333}
+#heures summary::-webkit-details-marker{display:none}
+#heures summary b{font-size:1.2rem}
+#heures table{margin-bottom:8px}
 </style></head><body>
 <h1 style="margin:0"><svg class="logo" viewBox="0 0 400 236" role="img" aria-label="Senior Météo" xmlns="http://www.w3.org/2000/svg">
 <defs><linearGradient id="metal" x1="0" y1="1" x2="0" y2="0"><stop offset=".2" stop-color="#fff"/><stop offset=".55" stop-color="#8d9aab"/><stop offset=".62" stop-color="#fff"/><stop offset="1" stop-color="#6c7a8c"/></linearGradient></defs>
@@ -36,7 +46,9 @@ a{color:var(--acc)}
 <form id="f"><input id="q" placeholder="Ville au Canada" value="Montréal" aria-label="Ville"><button>Chercher</button></form>
 <div id="villes"></div>
 <p id="etat" class="mut" role="status"></p>
-<main id="jours"></main>
+<div class="onglets" role="tablist"><button type="button" role="tab" id="t-heures" aria-selected="true">24 heures</button><button type="button" role="tab" id="t-jours" aria-selected="false">7 jours</button></div>
+<main id="heures"></main>
+<main id="jours" hidden></main>
 <p class="mut">Données : <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> et Environnement et Changement climatique Canada</p>
 <script>
 const MODELES={gem_seamless:"Canada (GEM)",gfs_seamless:"États-Unis (GFS)",ecmwf_ifs025:"Europe (ECMWF)",icon_seamless:"Allemagne (ICON)",meteofrance_seamless:"France",ukmo_seamless:"Royaume-Uni"};
@@ -55,7 +67,7 @@ async function officielle(v){
   const dist=x=>Math.hypot(x.geometry.coordinates[1]-v.latitude,(x.geometry.coordinates[0]-v.longitude)*Math.cos(v.latitude*Math.PI/180));
   const s=d.features.filter(x=>x.geometry).sort((a,c)=>dist(a)-dist(c))[0];
   if(!s)throw new Error("aucune station proche");
-  return {nom:s.properties.name?.fr,prev:s.properties.forecastGroup?.forecasts||[]};
+  return {nom:s.properties.name?.fr,prev:s.properties.forecastGroup?.forecasts||[],horaire:s.properties.hourlyForecastGroup?.hourlyForecasts||[]};
 }
 // La basse d'une nuit est attribuée au lendemain matin
 function tempsEC(off,date){
@@ -72,8 +84,41 @@ function tempsEC(off,date){
   return [lire(jour(0),"high"),lire(jour(-1),"low"),null,null,null];
 }
 
+const VARS_H=["temperature_2m","rain","snowfall","wind_speed_10m","showers"];
+// Valeurs d'Environnement Canada pour une heure donnée (secondes Unix)
+function heureEC(off,t){
+  const h=(off?.horaire||[]).find(h=>Date.parse(h.timestamp)===t*1000);
+  const n=x=>{const v=Number(x?.value?.en??x?.en??NaN);return Number.isFinite(v)?v:null};
+  return [n(h?.temperature),null,null,n(h?.wind?.speed)];
+}
+function afficherHeures(d,off){
+  const entete=el("div",undefined,"h mut");
+  entete.style.padding="0 8px";
+  entete.append(...["Heure","Temp.","Pluie mm","Neige cm","Vent km/h"].map(x=>el("span",x)));
+  const ouverts=new Set([...$("heures").querySelectorAll("details[open]")].map(x=>x.dataset.t));
+  $("heures").replaceChildren(entete,...d.hourly.time.map(t=>t).map((t,i)=>{
+    const lignes=Object.entries(MODELES).map(([id,nom])=>{
+      const [te,pl,ne,ve,av]=VARS_H.map(k=>d.hourly[k+"_"+id]?.[i]??null);
+      return {nom,v:[te,pl==null?null:pl+(av??0),ne,ve]};
+    });
+    const ec=heureEC(off,t);
+    if(ec.some(x=>x!=null))lignes.unshift({nom:"Environnement Canada (officiel)",v:ec});
+    const m=[0,1,2,3].map(n=>moy(lignes.map(l=>l.v[n]).filter(x=>x!=null)));
+    const det=el("details"),som=el("summary",undefined,"h"),tab=el("table");
+    det.dataset.t=t;det.open=ouverts.has(String(t));
+    som.append(el("span",new Date(t*1000).toLocaleTimeString("fr-CA",{hour:"2-digit",timeZone:d.timezone})),el("b",fmt(m[0])+"°"),el("span",fmt(m[1],1)),el("span",fmt(m[2],1)),el("span",fmt(m[3])));
+    for(const [j,l] of [{nom:"Source",v:["Temp.","Pluie mm","Neige cm","km/h"]},...lignes].entries()){
+      const tr=el("tr");tr.append(el(j?"td":"th",l.nom),...l.v.map((x,n)=>el(j?"td":"th",j?fmt(x,n==1||n==2?1:0):x)));tab.append(tr);
+    }
+    det.append(som,tab);return det;
+  }));
+}
+for(const nom of ["heures","jours"])$("t-"+nom).onclick=()=>{
+  for(const n of ["heures","jours"]){$(n).hidden=n!==nom;$("t-"+n).setAttribute("aria-selected",n===nom)}
+};
+
 async function chercher(nom){
-  $("villes").replaceChildren();$("jours").replaceChildren();$("etat").textContent="Recherche…";
+  $("villes").replaceChildren();$("heures").replaceChildren();$("jours").replaceChildren();$("etat").textContent="Recherche…";
   try{
     const d=await json("https://geocoding-api.open-meteo.com/v1/search?count=5&language=fr&countryCode=CA&name="+encodeURIComponent(nom));
     if(!d.results){$("etat").textContent="Ville introuvable.";return}
@@ -85,16 +130,17 @@ async function chercher(nom){
 let demande=0;
 async function charger(v){
   const moi=++demande;
-  $("etat").textContent="Chargement…";$("jours").replaceChildren();
+  $("etat").textContent="Chargement…";$("heures").replaceChildren();$("jours").replaceChildren();
   try{
     const pOff=officielle(v).catch(e=>({erreur:e.message,prev:[]}));
-    const d=await json(`https://api.open-meteo.com/v1/forecast?latitude=${v.latitude}&longitude=${v.longitude}&daily=${VARS}&models=${Object.keys(MODELES)}&timezone=auto&forecast_days=7`);
+    const base=`https://api.open-meteo.com/v1/forecast?latitude=${v.latitude}&longitude=${v.longitude}&models=${Object.keys(MODELES)}&timezone=auto`;
+    const [d,h]=await Promise.all([json(base+`&daily=${VARS}&forecast_days=7`),json(base+`&hourly=${VARS_H}&forecast_hours=24&timeformat=unixtime`)]);
     if(moi!==demande)return;
-    afficher(d.daily);
+    afficher(d.daily);afficherHeures(h);
     $("etat").textContent=v.name+", "+(v.admin1||"")+" · ajout d’Environnement Canada…";
     const off=await pOff;
     if(moi!==demande)return;
-    afficher(d.daily,off);
+    afficher(d.daily,off);afficherHeures(h,off);
     $("etat").textContent=v.name+", "+(v.admin1||"")+(off.erreur||!off.prev.length?" · Environnement Canada non disponible":" · Environnement Canada : "+off.nom);
   }catch(e){if(moi===demande)$("etat").textContent="Erreur de chargement : "+e.message}
 }
