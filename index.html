@@ -43,7 +43,7 @@ a{color:var(--acc)}
 <g fill="url(#metal)"><g transform="translate(190 100) skewX(-10) scale(0.03125 -0.03125) translate(-2712.0,0)"><path transform="translate(0,0)" d="M496 -16Q255 -16 148.5 104.0Q42 224 42 486V658H390V438Q390 377 408.5 342.5Q427 308 473 308Q521 308 539.5 336.0Q558 364 558 428Q558 509 542.0 563.5Q526 618 486.5 667.5Q447 717 377 783L219 933Q42 1100 42 1315Q42 1540 146.5 1658.0Q251 1776 449 1776Q691 1776 792.5 1647.0Q894 1518 894 1255H536V1376Q536 1412 515.5 1432.0Q495 1452 460 1452Q418 1452 398.5 1428.5Q379 1405 379 1368Q379 1331 399.0 1288.0Q419 1245 478 1189L681 994Q742 936 793.0 871.5Q844 807 875.0 721.5Q906 636 906 513Q906 265 814.5 124.5Q723 -16 496 -16Z"/><path transform="translate(975,0)" d="M78 0V1760H782V1420H436V1077H768V746H436V343H805V0Z"/><path transform="translate(1848,0)" d="M78 0V1760H440L602 917V1760H942V0H598L422 880V0Z"/><path transform="translate(2898,0)" d="M62 0V1760H402V0Z"/><path transform="translate(3392,0)" d="M498 -16Q287 -16 175.5 111.5Q64 239 64 480V1316Q64 1542 174.5 1659.0Q285 1776 498 1776Q711 1776 821.5 1659.0Q932 1542 932 1316V480Q932 239 820.5 111.5Q709 -16 498 -16ZM501 308Q581 308 581 463V1322Q581 1452 503 1452Q415 1452 415 1319V461Q415 379 435.0 343.5Q455 308 501 308Z"/><path transform="translate(4418,0)" d="M78 0V1760H618Q753 1760 822.0 1698.5Q891 1637 914.5 1526.5Q938 1416 938 1267Q938 1123 901.5 1037.0Q865 951 764 918Q847 901 880.5 835.5Q914 770 914 666V0H567V689Q567 766 535.5 784.5Q504 803 434 803V0ZM436 1108H521Q594 1108 594 1267Q594 1370 578.0 1402.0Q562 1434 518 1434H436Z"/></g><g transform="translate(200 214) skewX(-10) scale(0.052734375 -0.052734375) translate(-2585.0,0)"><path transform="translate(0,0)" d="M78 0V1760H614L762 687L909 1760H1450V0H1128V1268L926 0H610L396 1268V0Z"/><path transform="translate(1558,0)" d="M78 0V1760H782V1420H436V1077H768V746H436V343H805V0ZM206 1813V2036L681 2254V1907Z"/><path transform="translate(2431,0)" d="M229 0V1422H20V1760H790V1422H581V0Z"/><path transform="translate(3271,0)" d="M78 0V1760H782V1420H436V1077H768V746H436V343H805V0ZM206 1813V2036L681 2254V1907Z"/><path transform="translate(4144,0)" d="M498 -16Q287 -16 175.5 111.5Q64 239 64 480V1316Q64 1542 174.5 1659.0Q285 1776 498 1776Q711 1776 821.5 1659.0Q932 1542 932 1316V480Q932 239 820.5 111.5Q709 -16 498 -16ZM501 308Q581 308 581 463V1322Q581 1452 503 1452Q415 1452 415 1319V461Q415 379 435.0 343.5Q455 308 501 308Z"/></g></g>
 <path fill="#ff3b1f" d="M40 226L372 220L366 228L40 232Z"/>
 </svg></h1>
-<form id="f"><input id="q" placeholder="Ville au Canada" value="Montréal" aria-label="Ville"><button>Chercher</button></form>
+<form id="f"><input id="q" placeholder="Ville au Canada" aria-label="Ville"><button>Chercher</button><button type="button" id="ici" aria-label="Ma position">📍</button></form>
 <div id="villes"></div>
 <p id="etat" class="mut" role="status"></p>
 <div class="onglets" role="tablist"><button type="button" role="tab" id="t-heures" aria-selected="true">24 heures</button><button type="button" role="tab" id="t-jours" aria-selected="false">7 jours</button></div>
@@ -137,11 +137,11 @@ async function charger(v){
     const [d,h]=await Promise.all([json(base+`&daily=${VARS}&forecast_days=7`),json(base+`&hourly=${VARS_H}&forecast_hours=24&timeformat=unixtime`)]);
     if(moi!==demande)return;
     afficher(d.daily);afficherHeures(h);
-    $("etat").textContent=v.name+", "+(v.admin1||"")+" · ajout d’Environnement Canada…";
+    $("etat").textContent=[v.name,v.admin1].filter(Boolean).join(", ")+" · ajout d’Environnement Canada…";
     const off=await pOff;
     if(moi!==demande)return;
     afficher(d.daily,off);afficherHeures(h,off);
-    $("etat").textContent=v.name+", "+(v.admin1||"")+(off.erreur||!off.prev.length?" · Environnement Canada non disponible":" · Environnement Canada : "+off.nom);
+    $("etat").textContent=[v.name,v.admin1].filter(Boolean).join(", ")+(off.erreur||!off.prev.length?" · Environnement Canada non disponible":" · Environnement Canada : "+off.nom);
   }catch(e){if(moi===demande)$("etat").textContent="Erreur de chargement : "+e.message}
 }
 
@@ -170,6 +170,19 @@ function afficher(daily,off){
     c.append(det);return c;
   }));
 }
-$("f").onsubmit=e=>{e.preventDefault();chercher($("q").value.trim())};
-chercher("Montréal");
+let choix=0; // évite que le GPS remplace une recherche faite entre-temps
+function localiser(){
+  const moi=++choix;
+  const repli=()=>{if(moi!==choix)return;$("q").value="Montréal";chercher("Montréal").then(()=>{if(moi===choix)$("etat").textContent+=" · position non disponible, Montréal affiché"})};
+  $("etat").textContent="Localisation…";
+  if(!navigator.geolocation)return repli();
+  navigator.geolocation.getCurrentPosition(p=>{
+    if(moi!==choix)return;
+    $("q").value="";$("villes").replaceChildren();
+    charger({name:"Ma position",latitude:+p.coords.latitude.toFixed(3),longitude:+p.coords.longitude.toFixed(3)});
+  },repli,{timeout:10000,maximumAge:300000});
+}
+$("f").onsubmit=e=>{e.preventDefault();choix++;chercher($("q").value.trim())};
+$("ici").onclick=localiser;
+localiser();
 </script></body></html>
